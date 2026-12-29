@@ -465,22 +465,6 @@ static ssize_t my_write_access(struct file *file, char *buf, size_t size)
         security_compute_av_user_with_policy(backup_sepolicy, ssid, true, tsid, true, tclass, &avd);
     }
 
-    // strip permissions the user asked selinux_hide to deny for this edge
-    {
-        struct context *sctx = sidtab_search(backup_sepolicy->sidtab, ssid);
-        struct context *tctx = sidtab_search(backup_sepolicy->sidtab, tsid);
-        struct selinux_hide_deny_list *list;
-        u32 deny_mask;
-
-        if (sctx && tctx) {
-            rcu_read_lock();
-            list = deny_list_lookup();
-            deny_mask = selinux_hide_deny_mask(list, sctx->type, tctx->type, tclass);
-            rcu_read_unlock();
-            avd.allowed &= ~deny_mask;
-        }
-    }
-
     // stock reads 1; a loader load_policy may have bumped the backup before we load
     avd.seqno = 1;
     length = scnprintf(buf, SIMPLE_TRANSACTION_LIMIT, "%x %x %x %x %u %x", avd.allowed, 0xffffffff, avd.auditallow,
@@ -2144,6 +2128,9 @@ static int __nocfi security_compute_av_user_with_policy(struct selinux_policy *p
         context_struct_compute_av(policydb, scontext, tcontext, tclass, avd, NULL);
     }
 out:
+    // Both types are backup policy values here, also for contexts taken from the live sidtab
+    if (scontext && tcontext && !rc)
+        avd->allowed &= ~selinux_hide_deny_mask(deny_list_lookup(), scontext->type, tcontext->type, tclass);
     rcu_read_unlock();
 #ifdef AVD_FLAGS_NEVERAUDIT
     if (avd->flags & AVD_FLAGS_NEVERAUDIT)
